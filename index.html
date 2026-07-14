@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Crime Rates vs Community Housing Density in Toronto</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #f4f6f9; color: #2c3e50; }
+  header { background: linear-gradient(135deg, #1a252f, #2c3e50); color: white; padding: 18px 30px; }
+  header h1 { font-size: 20px; font-weight: 700; }
+  .student-info { font-size: 13px; color: #aed6f1; margin-top: 4px; }
+  nav { display: flex; gap: 10px; padding: 12px 30px; background: #fff; border-bottom: 2px solid #e0e0e0; }
+  nav a { text-decoration: none; color: #7f8c8d; padding: 8px 16px; border-radius: 4px; font-weight: 600; font-size: 14px; background: #eaeaea; transition: all 0.2s; }
+  nav a:hover { background: #bdc3c7; color: #2c3e50; }
+  nav a.active { background: #3498db; color: white; }
+  .dashboard { display: flex; gap: 16px; padding: 20px 30px; height: calc(100vh - 130px); }
+  .panel { background: white; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 16px; }
+  #map-panel { flex: 1.2; display: flex; flex-direction: column; }
+  #bar-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .panel-title { font-size: 14px; font-weight: 700; color: #2c3e50; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid #ecf0f1; }
+  #map-svg { flex: 1; }
+  #bar-scroll { flex: 1; overflow-y: auto; }
+  .tooltip {
+    position: absolute; background: rgba(20,30,48,0.92); color: #fff;
+    padding: 10px 14px; border-radius: 8px; font-size: 12px; pointer-events: none;
+    opacity: 0; transition: opacity 0.15s; line-height: 1.7; min-width: 200px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+  }
+  .tooltip strong { color: #3498db; }
+  .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; margin-top: 8px; }
+  .legend-gradient { width: 160px; height: 10px; border-radius: 5px; }
+  .bar-legend { display: flex; gap: 16px; font-size: 11px; margin-bottom: 8px; }
+  .bar-legend span { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Crime Rates vs. Community Housing Density in Toronto</h1>
+  <div class="student-info">Student Name: Alex Johnson &nbsp;|&nbsp; Student ID: 12345678</div>
+</header>
+<nav>
+  <a href="index.html" class="active">🗺 Map View</a>
+  <a href="matrix.html">📊 Matrix View</a>
+  <a href="scatter.html">🔵 Scatter Plot</a>
+</nav>
+<div class="dashboard">
+  <div class="panel" id="map-panel">
+    <div class="panel-title">Choropleth Map — Total Crime Count by Neighbourhood</div>
+    <svg id="map-svg"></svg>
+    <div class="legend">
+      <span>Low</span>
+      <svg width="160" height="10"><defs><linearGradient id="lg"><stop offset="0%" stop-color="#fff5eb"/><stop offset="100%" stop-color="#7f2704"/></linearGradient></defs><rect width="160" height="10" fill="url(#lg)" rx="5"/></svg>
+      <span>High Crime</span>
+    </div>
+  </div>
+  <div class="panel" id="bar-panel">
+    <div class="panel-title">Top 20 Neighbourhoods by Community Housing Ratio</div>
+    <div class="bar-legend">
+      <span><span class="dot" style="background:#27ae60"></span> Housing Ratio (%)</span>
+      <span><span class="dot" style="background:#e74c3c"></span> Total Crime Count</span>
+    </div>
+    <div id="bar-scroll"><svg id="bar-svg"></svg></div>
+  </div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const tooltip = d3.select("#tooltip");
+
+function showTip(html, event) {
+  tooltip.html(html).style("opacity", 1)
+    .style("left", (event.pageX + 14) + "px")
+    .style("top", (event.pageY - 20) + "px");
+}
+function hideTip() { tooltip.style("opacity", 0); }
+
+Promise.all([
+  d3.json("neighbourhoods.json"),
+  d3.json("toronto_topo.json")
+]).then(([data, topo]) => {
+  // Compute total crime
+  data.forEach(d => {
+    d.totalCrime = d.crime_types.reduce((s, o) => s + Object.values(o)[0], 0);
+    d.crimeRate = d.total_pop > 0 ? (d.totalCrime / d.total_pop) * 1000 : 0;
+  });
+
+  const dataById = {};
+  data.forEach(d => dataById[d.id] = d);
+
+  // ---- MAP ----
+  const mapEl = document.getElementById("map-panel");
+  const W = mapEl.clientWidth - 32;
+  const H = mapEl.clientHeight - 80;
+
+  const svg = d3.select("#map-svg").attr("width", W).attr("height", H);
+  const geo = topojson.feature(topo, topo.objects.toronto);
+  const proj = d3.geoMercator().fitSize([W, H], geo);
+  const path = d3.geoPath().projection(proj);
+
+  const crimeExt = d3.extent(data, d => d.totalCrime);
+  const color = d3.scaleSequential(d3.interpolateOranges).domain(crimeExt);
+
+  svg.selectAll("path")
+    .data(geo.features)
+    .join("path")
+    .attr("d", path)
+    .attr("fill", f => {
+      const d = dataById[f.properties.id];
+      return d ? color(d.totalCrime) : "#ddd";
+    })
+    .attr("stroke", "#fff")
+    .attr("stroke-width", 0.6)
+    .on("mousemove", (event, f) => {
+      const d = dataById[f.properties.id];
+      if (!d) return;
+      showTip(`<strong>${d.name}</strong><br>
+        Population: ${d.total_pop.toLocaleString()}<br>
+        Housing Ratio: ${(d.comm_housing_pop_ratio * 100).toFixed(2)}%<br>
+        Total Crime: ${d.totalCrime}<br>
+        Crime Rate: ${d.crimeRate.toFixed(1)} per 1,000`, event);
+    })
+    .on("mouseleave", hideTip);
+
+  // ---- BAR CHART ----
+  const top20 = [...data].sort((a,b) => b.comm_housing_pop_ratio - a.comm_housing_pop_ratio).slice(0,20);
+
+  const bW = document.getElementById("bar-panel").clientWidth - 32;
+  const rowH = 28, pad = { left: 130, right: 10, top: 4, bottom: 10 };
+  const bH = top20.length * rowH + pad.top + pad.bottom;
+
+  const bSvg = d3.select("#bar-svg").attr("width", bW).attr("height", bH);
+  const innerW = bW - pad.left - pad.right;
+
+  const xHousing = d3.scaleLinear()
+    .domain([0, d3.max(top20, d => d.comm_housing_pop_ratio)])
+    .range([0, innerW * 0.45]);
+
+  const xCrime = d3.scaleLinear()
+    .domain([0, d3.max(top20, d => d.totalCrime)])
+    .range([0, innerW * 0.45]);
+
+  const g = bSvg.append("g").attr("transform", `translate(${pad.left},${pad.top})`);
+
+  const rows = g.selectAll(".row")
+    .data(top20)
+    .join("g")
+    .attr("class", "row")
+    .attr("transform", (d,i) => `translate(0,${i*rowH})`);
+
+  // Label
+  rows.append("text")
+    .attr("x", -6).attr("y", rowH*0.62)
+    .attr("text-anchor", "end").attr("font-size", 10)
+    .attr("fill", "#2c3e50")
+    .text(d => d.name.length > 18 ? d.name.slice(0,17)+"…" : d.name);
+
+  // Housing bar
+  rows.append("rect")
+    .attr("y", 4).attr("height", rowH*0.35).attr("rx", 2)
+    .attr("fill", "#27ae60").attr("opacity", 0.85)
+    .attr("width", d => xHousing(d.comm_housing_pop_ratio));
+
+  // Crime bar
+  rows.append("rect")
+    .attr("y", rowH*0.5).attr("height", rowH*0.35).attr("rx", 2)
+    .attr("fill", "#e74c3c").attr("opacity", 0.75)
+    .attr("width", d => xCrime(d.totalCrime));
+
+  rows.on("mousemove", (event, d) => {
+    showTip(`<strong>${d.name}</strong><br>
+      Housing Ratio: ${(d.comm_housing_pop_ratio*100).toFixed(2)}%<br>
+      Total Crime: ${d.totalCrime}`, event);
+  }).on("mouseleave", hideTip);
+});
+</script>
+</body>
+</html>

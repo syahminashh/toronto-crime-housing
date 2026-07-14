@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Correlation Analysis: Housing Density vs Crime Rates</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #f4f6f9; color: #2c3e50; }
+  header { background: linear-gradient(135deg, #1a252f, #2c3e50); color: white; padding: 18px 30px; }
+  header h1 { font-size: 20px; font-weight: 700; }
+  .student-info { font-size: 13px; color: #aed6f1; margin-top: 4px; }
+  nav { display: flex; gap: 10px; padding: 12px 30px; background: #fff; border-bottom: 2px solid #e0e0e0; }
+  nav a { text-decoration: none; color: #7f8c8d; padding: 8px 16px; border-radius: 4px; font-weight: 600; font-size: 14px; background: #eaeaea; transition: all 0.2s; }
+  nav a:hover { background: #bdc3c7; color: #2c3e50; }
+  nav a.active { background: #3498db; color: white; }
+  #container { padding: 20px 30px; height: calc(100vh - 130px); display: flex; gap: 16px; }
+  .panel { background: white; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 16px; }
+  #scatter-panel { flex: 1; display: flex; flex-direction: column; }
+  #info-panel { width: 240px; display: flex; flex-direction: column; gap: 12px; }
+  .panel-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid #ecf0f1; }
+  .tooltip {
+    position: fixed; background: rgba(20,30,48,0.93); color: #fff;
+    padding: 12px 16px; border-radius: 8px; font-size: 12px; pointer-events: none;
+    opacity: 0; transition: opacity 0.15s; line-height: 1.8; min-width: 210px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+  }
+  .tooltip strong { color: #3498db; }
+  .quadrant-label { font-size: 10px; font-weight: 700; fill-opacity: 0.5; }
+  .stat-box { background: #f8f9fa; border-radius: 8px; padding: 12px; font-size: 12px; }
+  .stat-box h3 { font-size: 12px; font-weight: 700; color: #2c3e50; margin-bottom: 8px; }
+  .stat-row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .stat-val { font-weight: 700; color: #3498db; }
+  .insight-box { background: #eaf4fb; border-left: 4px solid #3498db; border-radius: 6px; padding: 12px; font-size: 11px; line-height: 1.6; }
+  .insight-box h3 { font-size: 12px; font-weight: 700; color: #2980b9; margin-bottom: 6px; }
+  .legend-item { display: flex; align-items: center; gap: 6px; font-size: 11px; margin: 4px 0; }
+  .legend-circle { border-radius: 50%; display: inline-block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Correlation Analysis: Housing Density vs Crime Rates</h1>
+  <div class="student-info">Student Name: Alex Johnson &nbsp;|&nbsp; Student ID: 12345678</div>
+</header>
+<nav>
+  <a href="index.html">🗺 Map View</a>
+  <a href="matrix.html">📊 Matrix View</a>
+  <a href="scatter.html" class="active">🔵 Scatter Plot</a>
+</nav>
+<div id="container">
+  <div class="panel" id="scatter-panel">
+    <div class="panel-title">Scatter Plot — X: Community Housing Ratio (%) &nbsp;|&nbsp; Y: Crime Rate per 1,000 Residents &nbsp;|&nbsp; Bubble Size: Population</div>
+    <svg id="scatter-svg" style="flex:1"></svg>
+  </div>
+  <div id="info-panel">
+    <div class="panel stat-box" id="stats-box">
+      <h3>📊 City-Wide Averages</h3>
+      <div class="stat-row"><span>Mean Housing Ratio</span><span class="stat-val" id="mean-housing">—</span></div>
+      <div class="stat-row"><span>Mean Crime Rate</span><span class="stat-val" id="mean-crime">—</span></div>
+      <div class="stat-row"><span>Total Neighbourhoods</span><span class="stat-val" id="total-n">—</span></div>
+    </div>
+    <div class="panel stat-box">
+      <h3>🔵 Bubble Size Legend</h3>
+      <div class="legend-item"><svg width="24" height="24"><circle cx="12" cy="12" r="10" fill="#3498db" opacity="0.6"/></svg> Large Population</div>
+      <div class="legend-item"><svg width="24" height="24"><circle cx="12" cy="12" r="5" fill="#3498db" opacity="0.6"/></svg> Small Population</div>
+    </div>
+    <div class="panel insight-box">
+      <h3>💡 Key Insight</h3>
+      High community housing ratios do <em>not</em> predict high crime rates.
+      Neighbourhoods with the highest housing ratios are <strong>scattered across all quadrants</strong>,
+      while high-crime areas appear even among low-housing zones — debunking the stereotype.
+    </div>
+  </div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const tooltip = d3.select("#tooltip");
+function showTip(html, event) {
+  tooltip.html(html).style("opacity", 1)
+    .style("left", (event.clientX + 14) + "px")
+    .style("top", (event.clientY - 20) + "px");
+}
+function hideTip() { tooltip.style("opacity", 0); }
+
+d3.json("neighbourhoods.json").then(data => {
+  data.forEach(d => {
+    d.totalCrime = d.crime_types.reduce((s, o) => s + Object.values(o)[0], 0);
+    d.crimeRate = d.total_pop > 0 ? (d.totalCrime / d.total_pop) * 1000 : 0;
+    d.housingPct = d.comm_housing_pop_ratio * 100;
+  });
+
+  const meanHousing = d3.mean(data, d => d.housingPct);
+  const meanCrime = d3.mean(data, d => d.crimeRate);
+
+  document.getElementById("mean-housing").textContent = meanHousing.toFixed(2) + "%";
+  document.getElementById("mean-crime").textContent = meanCrime.toFixed(1);
+  document.getElementById("total-n").textContent = data.length;
+
+  const svgEl = document.getElementById("scatter-svg");
+  const W = svgEl.clientWidth, H = svgEl.clientHeight;
+  const pad = { left: 60, right: 30, top: 30, bottom: 60 };
+  const iW = W - pad.left - pad.right;
+  const iH = H - pad.top - pad.bottom;
+
+  const svg = d3.select("#scatter-svg");
+  const g = svg.append("g").attr("transform", `translate(${pad.left},${pad.top})`);
+
+  const xScale = d3.scaleLinear()
+    .domain([0, d3.max(data, d => d.housingPct) * 1.1])
+    .range([0, iW]);
+
+  const yScale = d3.scaleLinear()
+    .domain([0, d3.max(data, d => d.crimeRate) * 1.1])
+    .range([iH, 0]);
+
+  const rScale = d3.scaleSqrt()
+    .domain([0, d3.max(data, d => d.total_pop)])
+    .range([4, 22]);
+
+  // Quadrant shading
+  const qColors = ["#fef9f0","#fdf0f5","#f0f9f0","#f0f5fd"];
+  const qLabels = [
+    { x: meanHousing/2, y: meanCrime + (d3.max(data,d=>d.crimeRate)-meanCrime)/2, text: "Low Housing / High Crime" },
+    { x: meanHousing + (d3.max(data,d=>d.housingPct)-meanHousing)/2, y: meanCrime + (d3.max(data,d=>d.crimeRate)-meanCrime)/2, text: "High Housing / High Crime" },
+    { x: meanHousing/2, y: meanCrime/2, text: "Low Housing / Low Crime" },
+    { x: meanHousing + (d3.max(data,d=>d.housingPct)-meanHousing)/2, y: meanCrime/2, text: "High Housing / Low Crime" },
+  ];
+
+  const qRects = [
+    { x: 0, y: yScale(d3.max(data,d=>d.crimeRate)*1.1), w: xScale(meanHousing), h: yScale(meanCrime)-yScale(d3.max(data,d=>d.crimeRate)*1.1), fill: "#fff8f0" },
+    { x: xScale(meanHousing), y: yScale(d3.max(data,d=>d.crimeRate)*1.1), w: iW-xScale(meanHousing), h: yScale(meanCrime)-yScale(d3.max(data,d=>d.crimeRate)*1.1), fill: "#fff0f3" },
+    { x: 0, y: yScale(meanCrime), w: xScale(meanHousing), h: iH-yScale(meanCrime), fill: "#f0fff4" },
+    { x: xScale(meanHousing), y: yScale(meanCrime), w: iW-xScale(meanHousing), h: iH-yScale(meanCrime), fill: "#f0f7ff" },
+  ];
+
+  qRects.forEach(r => {
+    g.append("rect").attr("x",r.x).attr("y",r.y).attr("width",r.w).attr("height",r.h).attr("fill",r.fill);
+  });
+
+  // Axes
+  g.append("g").attr("transform", `translate(0,${iH})`).call(d3.axisBottom(xScale).ticks(8).tickFormat(d => d + "%"))
+    .selectAll("text").attr("font-size", 10);
+  g.append("g").call(d3.axisLeft(yScale).ticks(8))
+    .selectAll("text").attr("font-size", 10);
+
+  // Axis labels
+  g.append("text").attr("x", iW/2).attr("y", iH + 46).attr("text-anchor","middle").attr("font-size",12).attr("fill","#555")
+    .text("Community Housing Population Ratio (%)");
+  g.append("text").attr("transform","rotate(-90)").attr("x",-iH/2).attr("y",-48)
+    .attr("text-anchor","middle").attr("font-size",12).attr("fill","#555")
+    .text("Crime Rate (Incidents per 1,000 Residents)");
+
+  // Mean lines
+  g.append("line").attr("x1", xScale(meanHousing)).attr("x2", xScale(meanHousing))
+    .attr("y1", 0).attr("y2", iH).attr("stroke","#e67e22").attr("stroke-width",1.5)
+    .attr("stroke-dasharray","6,4").attr("opacity",0.8);
+  g.append("line").attr("y1", yScale(meanCrime)).attr("y2", yScale(meanCrime))
+    .attr("x1", 0).attr("x2", iW).attr("stroke","#8e44ad").attr("stroke-width",1.5)
+    .attr("stroke-dasharray","6,4").attr("opacity",0.8);
+
+  // Mean labels
+  g.append("text").attr("x", xScale(meanHousing)+4).attr("y",10).attr("font-size",9)
+    .attr("fill","#e67e22").attr("font-weight","700").text("↑ Mean Housing");
+  g.append("text").attr("x", 4).attr("y", yScale(meanCrime)-4).attr("font-size",9)
+    .attr("fill","#8e44ad").attr("font-weight","700").text("← Mean Crime");
+
+  // Quadrant labels
+  qLabels.forEach(q => {
+    g.append("text").attr("x", xScale(q.x)).attr("y", yScale(q.y))
+      .attr("text-anchor","middle").attr("font-size",9).attr("fill","#aaa")
+      .attr("font-weight","700").text(q.text);
+  });
+
+  // Bubbles
+  const circles = g.selectAll("circle").data(data).join("circle")
+    .attr("cx", d => xScale(d.housingPct))
+    .attr("cy", d => yScale(d.crimeRate))
+    .attr("r", d => rScale(d.total_pop))
+    .attr("fill", "#3498db")
+    .attr("opacity", 0.65)
+    .attr("stroke", "#2980b9")
+    .attr("stroke-width", 0.8)
+    .style("cursor", "pointer");
+
+  circles.on("mousemove", (event, d) => {
+    d3.select(event.target).attr("r", rScale(d.total_pop) * 1.4).attr("opacity",1);
+    showTip(`<strong>${d.name}</strong><br>
+      Population: ${d.total_pop.toLocaleString()}<br>
+      Housing Ratio: ${d.housingPct.toFixed(2)}%<br>
+      Crime Rate: ${d.crimeRate.toFixed(1)} per 1,000<br>
+      Total Crimes: ${d.totalCrime}`, event);
+  }).on("mouseleave", (event, d) => {
+    d3.select(event.target).attr("r", rScale(d.total_pop)).attr("opacity",0.65);
+    hideTip();
+  });
+});
+</script>
+</body>
+</html>

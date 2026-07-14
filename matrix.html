@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Housing Ratio vs. Crime Matrix</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #f4f6f9; color: #2c3e50; }
+  header { background: linear-gradient(135deg, #1a252f, #2c3e50); color: white; padding: 18px 30px; }
+  header h1 { font-size: 20px; font-weight: 700; }
+  .student-info { font-size: 13px; color: #aed6f1; margin-top: 4px; }
+  nav { display: flex; gap: 10px; padding: 12px 30px; background: #fff; border-bottom: 2px solid #e0e0e0; }
+  nav a { text-decoration: none; color: #7f8c8d; padding: 8px 16px; border-radius: 4px; font-weight: 600; font-size: 14px; background: #eaeaea; transition: all 0.2s; }
+  nav a:hover { background: #bdc3c7; color: #2c3e50; }
+  nav a.active { background: #3498db; color: white; }
+  #container { padding: 20px 30px; overflow: auto; height: calc(100vh - 130px); }
+  .panel { background: white; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); padding: 16px; min-width: max-content; }
+  .panel-title { font-size: 14px; font-weight: 700; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 2px solid #ecf0f1; }
+  .tooltip {
+    position: fixed; background: rgba(20,30,48,0.93); color: #fff;
+    padding: 10px 14px; border-radius: 8px; font-size: 12px; pointer-events: none;
+    opacity: 0; transition: opacity 0.15s; line-height: 1.7; min-width: 200px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+  }
+  .tooltip strong { color: #3498db; }
+  .legend-row { display: flex; gap: 24px; margin-bottom: 10px; font-size: 11px; align-items: center; }
+  .lg { display: flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Neighbourhood Housing Ratio vs. Crime Matrix</h1>
+  <div class="student-info">Student Name: Alex Johnson &nbsp;|&nbsp; Student ID: 12345678</div>
+</header>
+<nav>
+  <a href="index.html">🗺 Map View</a>
+  <a href="matrix.html" class="active">📊 Matrix View</a>
+  <a href="scatter.html">🔵 Scatter Plot</a>
+</nav>
+<div id="container">
+  <div class="panel">
+    <div class="panel-title">Neighbourhood Housing Ratio vs. Crime Matrix — sorted by Community Housing Ratio (High → Low)</div>
+    <div class="legend-row">
+      <div class="lg">
+        <svg width="120" height="10"><defs><linearGradient id="g1"><stop offset="0%" stop-color="#f7fcf5"/><stop offset="100%" stop-color="#00441b"/></linearGradient></defs><rect width="120" height="10" fill="url(#g1)" rx="5"/></svg>
+        <span>Housing Ratio (low → high)</span>
+      </div>
+      <div class="lg">
+        <svg width="120" height="10"><defs><linearGradient id="g2"><stop offset="0%" stop-color="#fff5eb"/><stop offset="100%" stop-color="#7f0000"/></linearGradient></defs><rect width="120" height="10" fill="url(#g2)" rx="5"/></svg>
+        <span>Crime Count (low → high)</span>
+      </div>
+    </div>
+    <svg id="matrix"></svg>
+  </div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const tooltip = d3.select("#tooltip");
+function showTip(html, event) {
+  tooltip.html(html).style("opacity", 1)
+    .style("left", (event.clientX + 14) + "px")
+    .style("top", (event.clientY - 20) + "px");
+}
+function hideTip() { tooltip.style("opacity", 0); }
+
+d3.json("neighbourhoods.json").then(data => {
+  data.forEach(d => {
+    d.totalCrime = d.crime_types.reduce((s, o) => s + Object.values(o)[0], 0);
+  });
+
+  // Sort by comm_housing_pop_ratio desc
+  data.sort((a, b) => b.comm_housing_pop_ratio - a.comm_housing_pop_ratio);
+  data.forEach((d, i) => d.rank = i + 1);
+
+  const crimeKeys = ["arsons","assaults","break_enters","fire_fire_alarms",
+    "fire_medical_calls","fire_vehicle_incidents","hazardous_incidents",
+    "murders","robberies","sexual_assaults","thefts","vehicle_thefts"];
+
+  // Flatten crime into lookup
+  data.forEach(d => {
+    d.crimeMap = {};
+    d.crime_types.forEach(o => { const k = Object.keys(o)[0]; d.crimeMap[k] = o[k]; });
+  });
+
+  const cols = ["Housing Ratio (%)", ...crimeKeys];
+  const cellW = 72, cellH = 20;
+  const labelW = 160, topPad = 100;
+  const svgW = labelW + cols.length * cellW + 4;
+  const svgH = topPad + data.length * cellH + 4;
+
+  const svg = d3.select("#matrix").attr("width", svgW).attr("height", svgH);
+
+  // Scales
+  const greenScale = d3.scaleSequential(d3.interpolateGreens)
+    .domain([0, d3.max(data, d => d.comm_housing_pop_ratio)]);
+
+  const crimeScales = {};
+  crimeKeys.forEach(k => {
+    crimeScales[k] = d3.scaleSequential(d3.interpolateReds)
+      .domain([0, d3.max(data, d => d.crimeMap[k] || 0)]);
+  });
+
+  // Column headers
+  cols.forEach((col, ci) => {
+    svg.append("text")
+      .attr("x", labelW + ci * cellW + cellW / 2)
+      .attr("y", topPad - 6)
+      .attr("text-anchor", "end")
+      .attr("font-size", 9)
+      .attr("fill", "#2c3e50")
+      .attr("font-weight", ci === 0 ? "700" : "600")
+      .attr("transform", `rotate(-55,${labelW + ci * cellW + cellW/2},${topPad-6})`)
+      .text(col.replace(/_/g," ").replace("fire ",""));
+  });
+
+  // Rows
+  data.forEach((d, ri) => {
+    const y = topPad + ri * cellH;
+
+    // Row label
+    svg.append("text")
+      .attr("x", labelW - 4).attr("y", y + cellH * 0.68)
+      .attr("text-anchor", "end").attr("font-size", 9).attr("fill", "#2c3e50")
+      .text(`${ri+1}. ${d.name.length > 22 ? d.name.slice(0,21)+"…" : d.name}`);
+
+    cols.forEach((col, ci) => {
+      let val, fillColor;
+      if (ci === 0) {
+        val = d.comm_housing_pop_ratio;
+        fillColor = greenScale(val);
+      } else {
+        const k = crimeKeys[ci - 1];
+        val = d.crimeMap[k] || 0;
+        fillColor = crimeScales[k](val);
+      }
+
+      const rect = svg.append("rect")
+        .attr("x", labelW + ci * cellW)
+        .attr("y", y)
+        .attr("width", cellW - 1)
+        .attr("height", cellH - 1)
+        .attr("rx", 1)
+        .attr("fill", fillColor)
+        .attr("stroke", "#f0f0f0")
+        .attr("stroke-width", 0.3);
+
+      // Value text
+      svg.append("text")
+        .attr("x", labelW + ci * cellW + cellW / 2)
+        .attr("y", y + cellH * 0.7)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 8)
+        .attr("fill", val > (ci === 0 ? 0.1 : d3.max(data, dx => dx.crimeMap[crimeKeys[ci-1]] || 0) * 0.5) ? "#fff" : "#333")
+        .text(ci === 0 ? (val * 100).toFixed(2) + "%" : val);
+
+      rect.on("mousemove", (event) => {
+        const label = ci === 0 ? "Housing Ratio" : col.replace(/_/g," ");
+        const dispVal = ci === 0 ? (val * 100).toFixed(2) + "%" : val;
+        showTip(`<strong>${d.name}</strong><br>
+          Housing Density Rank: #${d.rank}<br>
+          ${label}: <strong>${dispVal}</strong>`, event);
+      }).on("mouseleave", hideTip);
+    });
+  });
+});
+</script>
+</body>
+</html>
